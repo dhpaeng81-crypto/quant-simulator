@@ -2,12 +2,15 @@
 // GitHub Actions가 평일 하루 두 번 실행합니다. 로컬에서는 `npm run collect`.
 //
 // 환경 변수(선택): UNIVERSE_KOSPI, UNIVERSE_KOSDAQ, GEMINI_API_KEY, GEMINI_MODEL, OUT_DIR,
-//   REUSE_CACHE=1 (직전 수집한 원자료 .cache/raw.json으로 평가·학습만 다시)
+//   REUSE_CACHE=1 (직전 수집한 원자료 .cache/raw.json으로 평가·학습만 다시),
+//   MINUTE_DIR (분봉 저장소 폴더, 기본 minute-store — 없으면 장중 규칙 시험을 건너뜀)
 
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { gunzipSync } from "node:zlib";
 import { buildSamples, futuresAvailable, lateSessionMove, preOpenMove, sortMacro, type MacroSeries, type Sample } from "../shared/features";
+import { evaluateRules, summarizeIntraday, type DayPath, type MinuteBar } from "../shared/intraday";
 import { checkRanges, priceRange } from "../shared/range";
 import {
   calibrationBins,
@@ -56,6 +59,31 @@ const EVAL_DAYS = 250; // 통합 평가 기간 (앞 절반: 확률 보정 학습
 const BACKTEST_DAYS = 60; // 종목 화면의 '과거 성적'
 const CONCURRENCY = 4;
 const MAX_FAILURE_RATIO = 0.3;
+const MINUTE_DIR = path.resolve(process.env.MINUTE_DIR || "minute-store");
+
+/** 분봉 저장소 → 장중 규칙 시험용 하루 경로 (일봉의 시가·종가·전일 종가와 맞춤) */
+async function loadDayPaths(rowsByCode: Map<string, DailyRow[]>): Promise<DayPath[] | null> {
+  const dir = path.join(MINUTE_DIR, "minute");
+  if (!existsSync(dir)) return null;
+  const files: string[] = [];
+  for (const y of await readdir(dir)) {
+    if (!/^\d{4}$/.test(y)) continue;
+    for (const m of await readdir(path.join(dir, y))) for (const d of await readdir(path.join(dir, y, m))) if (d.endsWith(".json.gz")) files.push(path.join(dir, y, m, d));
+  }
+  const out: DayPath[] = [];
+  for (const f of files.sort()) {
+    const day = JSON.parse(gunzipSync(await readFile(f)).toString("utf8")) as { date: string; stocks: Record<string, { bars: MinuteBar[] }> };
+    for (const [code, st] of Object.entries(day.stocks)) {
+      const rows = rowsByCode.get(code);
+      const i = rows ? rows.findIndex((r) => r.date === day.date) : -1;
+      if (!rows || i < 1 || !(rows[i].open > 0)) continue;
+      const bars = st.bars.filter((b) => b[0] >= 900 && b[0] <= 1530);
+      if (bars.length < 300) continue; // 거래 정지·자료 누락
+      out.push({ code, date: day.date, prevClose: rows[i - 1].close, open: rows[i].open, close: rows[i].close, bars });
+    }
+  }
+  return out;
+}
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
 const signed = (v: number, d = 2) => `${v > 0 ? "+" : ""}${v.toFixed(d)}`;
@@ -379,6 +407,18 @@ async function main() {
     return range ? [{ range, actual: rows[i] }] : [];
   });
   const rangeCheck = checkRanges(rangeItems);
+
+  // 실험 1: 당일 시가 → 종가 상승 확률 (채택 모델의 입력, 장 시작 전 정보만)
+  const intraPreds = walkForward(byStock, "intra", chosen, EVAL_DAYS);
+  const intraCal = fitCalibration(calPoints(firstHalf(intraPreds)));
+  const intraSecond = secondHalf(intraPreds);
+  const intraday = summarizeIntraday(intraSecond, intraCal, metrics(intraSecond, intraCal));
+  console.log(`실험(시가→종가): ${JSON.stringify(intraday)}`);
+
+  // 실험 2: 분봉 장중 규칙 (minute-data 브랜치에 쌓인 날만)
+  const dayPaths = await loadDayPaths(rowsByCode);
+  const intradayRules = dayPaths ? evaluateRules(dayPaths) : null;
+  console.log(dayPaths ? `실험(장중 규칙): ${intradayRules!.days}거래일, ${dayPaths.length}건` : `실험(장중 규칙): 분봉 저장소 없음 (${MINUTE_DIR})`);
   console.log(`가격 범위 점검: ${JSON.stringify(rangeCheck)}`);
   index.rangeCheck = rangeCheck;
   await writeFile(path.join(OUT, "index.json"), JSON.stringify(index));
@@ -397,6 +437,8 @@ async function main() {
     monthly: Object.fromEntries(TARGETS.map((t) => [t, monthlyHitRates(preds.get(`${chosen}:${t}`)!)])) as EvaluationFile["monthly"],
     evalStart: evalDates[0] ?? "",
     rangeCheck,
+    intraday,
+    intradayRules,
   };
   await writeFile(path.join(OUT, "evaluation.json"), JSON.stringify(evaluation));
 

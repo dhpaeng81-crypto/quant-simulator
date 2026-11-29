@@ -17,7 +17,7 @@ import {
   type ForecastResult,
   type LinearModel,
   type Metrics,
-  type Target,
+  type EvalTarget,
 } from "./types";
 
 export const TRAIN_WINDOW = 250;
@@ -68,7 +68,7 @@ interface XY {
   date: string;
 }
 
-const withTarget = (samples: Sample[], target: Target): XY[] =>
+const withTarget = (samples: Sample[], target: EvalTarget): XY[] =>
   samples.flatMap((s) => (s.y[target] === null ? [] : [{ x: s.x, y: s.y[target] as number, date: s.date }]));
 
 /** 입력 통계와 자르기 범위 */
@@ -165,14 +165,14 @@ function fitLinear(
 }
 
 /** 종목 하나만으로 학습 */
-export function fitStock(samples: Sample[], target: Target, opts: FitOptions = {}): LinearModel | null {
+export function fitStock(samples: Sample[], target: EvalTarget, opts: FitOptions = {}): LinearModel | null {
   return fitLinear(withTarget(samples, target), opts);
 }
 
 /** 패널: 전체 종목으로 공통 모델 → 종목별로 강하게 수축한 보정 */
 export function fitPanel(
   byStock: Map<string, Sample[]>,
-  target: Target,
+  target: EvalTarget,
   opts: FitOptions & { stockLambdaRatio?: number } = {},
 ): { pool: LinearModel | null; stocks: Map<string, LinearModel> } {
   const all: XY[] = [];
@@ -282,7 +282,7 @@ const VARIANT_OPTS: Record<Variant, FitOptions & { panel?: boolean; stockLambdaR
   panel: { keys: FEATURE_KEYS.filter((k) => k !== "futPre" && k !== "futLate"), clipSd: 5, panel: true, stockLambdaRatio: 0.2 },
 };
 
-export function fitVariant(variant: Variant, byStock: Map<string, Sample[]>, target: Target): Map<string, LinearModel> {
+export function fitVariant(variant: Variant, byStock: Map<string, Sample[]>, target: EvalTarget): Map<string, LinearModel> {
   const opts = VARIANT_OPTS[variant];
   if (opts.panel) return fitPanel(byStock, target, opts).stocks;
   const out = new Map<string, LinearModel>();
@@ -323,11 +323,11 @@ export function pairedImprovement(a: OosPrediction[], calA: Calibration | null, 
  * 마지막 testDays 거래일을, refitEvery일마다 '그 전 window거래일'만으로 다시 학습해 예측.
  * 어떤 예측도 그 날짜 이후의 표본을 보지 않습니다.
  */
-export type FitFn = (train: Map<string, Sample[]>, target: Target) => Map<string, LinearModel>;
+export type FitFn = (train: Map<string, Sample[]>, target: EvalTarget) => Map<string, LinearModel>;
 
 export function walkForward(
   byStock: Map<string, Sample[]>,
-  target: Target,
+  target: EvalTarget,
   variant: Variant | FitFn,
   testDays: number,
   refitEvery = 5,

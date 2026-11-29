@@ -1,8 +1,8 @@
 import { ChevronDown } from "lucide-react";
 import { useEffect, useState } from "react";
-import type { EvaluationFile, Metrics, Target } from "../../shared/types";
+import type { EvaluationFile, IntradayExperiment, IntradayRules, Metrics, Target } from "../../shared/types";
 import { loadEvaluation } from "../lib/data";
-import { shortDate } from "../lib/format";
+import { shortDate, toneText } from "../lib/format";
 
 const TARGET_LABEL: Record<Target, string> = { gap: "시가 방향", close: "종가 방향" };
 
@@ -111,6 +111,8 @@ export function EvaluationPanel({ version = 0 }: { version?: number }) {
           ))}
         </div>
       </section>
+
+      {(data.intraday || data.intradayRules !== undefined) && <Experiments intraday={data.intraday ?? null} rules={data.intradayRules ?? null} />}
 
       <Details title="이 숫자를 어떻게 읽나요">
         <ul className="list-disc space-y-2 pl-5 text-[15px] leading-relaxed text-slate-700">
@@ -265,3 +267,127 @@ function Bar({ value, label, className }: { value: number; label: string; classN
   );
 }
 
+
+const pctText = (v: number | null, d = 2) => (v === null ? "—" : `${v > 0 ? "+" : ""}${v.toFixed(d)}%`);
+const tText = (t: number | null) => (t === null ? "—" : `${t > 0 ? "+" : ""}${t.toFixed(1)}`);
+
+/** 실험 항목: 종목 전망에는 쓰지 않고, 우위가 있는지 기록만 */
+function Experiments({ intraday, rules }: { intraday: IntradayExperiment | null; rules: IntradayRules | null }) {
+  return (
+    <section className="rounded-2xl bg-white p-5 sm:p-6" aria-labelledby="exp-title">
+      <h3 id="exp-title" className="text-lg font-bold">
+        실험 항목
+      </h3>
+      <p className="mt-1 text-sm text-slate-600">장중 매매에 우위가 있는지 시험하는 중입니다. 종목 전망 화면에는 쓰지 않습니다.</p>
+
+      {intraday && <IntradayCard x={intraday} />}
+      <RulesCard r={rules} />
+
+      <p className="mt-5 text-sm text-slate-600">
+        비용은 왕복 {intraday?.cost ?? rules?.cost ?? 0.23}%(증권거래세 약 0.20% + 수수료)로 가정했고, 체결 가격 미끄러짐은 넣지 않았습니다. 시험 결과이며 매매 권유가
+        아닙니다.
+      </p>
+    </section>
+  );
+}
+
+function verdict(x: IntradayExperiment): { label: string; tone: string } {
+  if (x.topK.t !== null && x.topK.t >= 2 && x.topK.avgNet > 0 && (x.metrics?.brierSkill ?? 0) > 0) return { label: "비용 뒤 우위 신호", tone: "bg-emerald-100 text-emerald-900" };
+  if (x.topK.tVsAll !== null && x.topK.tVsAll >= 2) return { label: "종목 고르기만 약간", tone: "bg-amber-100 text-amber-900" };
+  return { label: "우위 없음", tone: "bg-slate-200 text-slate-800" };
+}
+
+function IntradayCard({ x }: { x: IntradayExperiment }) {
+  const v = verdict(x);
+  const m = x.metrics;
+  return (
+    <div className="mt-5 border-t border-slate-100 pt-5">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <h4 className="text-[15px] font-semibold">시가 대비 종가가 높을 확률</h4>
+        <span className={`rounded px-2 py-0.5 text-sm font-semibold ${v.tone}`}>{v.label}</span>
+      </div>
+      <p className="mt-1 text-sm text-slate-600">장 시작 전 정보로 계산 · 매일 다시 평가</p>
+      <dl className="mt-3 divide-y divide-slate-100 text-[15px]">
+        {m && (
+          <>
+            <Row label="방향 적중률" value={`${m.hitRate}%`} />
+            <Row label="실제로 종가가 시가보다 높았던 비율" value={`${m.baseRate}%`} muted />
+            <Row label="확률 점수" value={`${m.brierSkill > 0 ? "+" : ""}${m.brierSkill.toFixed(1)}`} />
+          </>
+        )}
+        <Row label="확률이 55% 이상 나온 예측" value={`${x.share55}%`} />
+        <Row label={`매일 상위 ${x.topK.k}종목 시가 매수 → 종가 매도`} value={pctText(x.topK.avgNet)} tone={toneText(x.topK.avgNet)} />
+        <Row label="모든 종목을 똑같이 했을 때" value={pctText(x.allAvgNet)} tone={toneText(x.allAvgNet)} />
+      </dl>
+      <p className="mt-2 text-sm text-slate-600">
+        매매 수익은 하루 평균, 비용 뒤. 상위 {x.topK.k}종목: t {tText(x.topK.t)} · {x.topK.days}거래일 중 이익 난 날 {x.topK.winDays}일 · 전체 평균보다 {pctText(x.topK.vsAll)}p (t{" "}
+        {tText(x.topK.tVsAll)})
+      </p>
+    </div>
+  );
+}
+
+function RulesCard({ r }: { r: IntradayRules | null }) {
+  if (!r) {
+    return (
+      <div className="mt-5 border-t border-slate-100 pt-5">
+        <h4 className="text-[15px] font-semibold">분봉으로 시험하는 장중 규칙</h4>
+        <p className="mt-1 text-[15px] text-slate-600">분봉 데이터 없음</p>
+      </div>
+    );
+  }
+  const ready = r.days >= r.needed;
+  const pct = Math.min(100, (r.days / r.needed) * 100);
+  return (
+    <div className="mt-5 border-t border-slate-100 pt-5">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <h4 className="text-[15px] font-semibold">분봉으로 시험하는 장중 규칙</h4>
+        <span className={`rounded px-2 py-0.5 text-sm font-semibold ${ready ? "bg-slate-900 text-white" : "bg-slate-200 text-slate-800"}`}>
+          {ready ? "판단 가능" : "데이터 쌓는 중"}
+        </span>
+      </div>
+      <div className="mt-3">
+        <div className="h-2.5 rounded-full bg-slate-100" role="progressbar" aria-valuemin={0} aria-valuemax={r.needed} aria-valuenow={r.days} aria-label="쌓인 거래일">
+          <div className="h-full rounded-full bg-slate-800" style={{ width: `${pct}%` }} />
+        </div>
+        <p className="num mt-1 text-sm text-slate-600">
+          {r.days} / {r.needed}거래일{r.firstDate && r.lastDate ? ` · ${shortDate(r.firstDate)}~${shortDate(r.lastDate)}` : ""}
+          {!ready && " · 아래는 표본이 적은 예비 결과"}
+        </p>
+      </div>
+      <table className={`mt-3 w-full text-sm sm:text-[15px] ${ready ? "" : "text-slate-600"}`}>
+        <thead>
+          <tr className="border-b border-slate-200 text-left text-slate-600">
+            <th scope="col" className="py-2 pr-2 font-medium">규칙</th>
+            <th scope="col" className="px-1.5 py-2 text-right font-medium whitespace-nowrap">매매</th>
+            <th scope="col" className="px-1.5 py-2 text-right font-medium whitespace-nowrap">건당</th>
+            <th scope="col" className="py-2 pl-1.5 text-right font-medium whitespace-nowrap">t값</th>
+          </tr>
+        </thead>
+        <tbody>
+          {r.rules.map((x) => (
+            <tr key={x.id} className="border-b border-slate-100 align-top last:border-0">
+              <td className="py-2 pr-2">
+                <span className="font-semibold text-slate-800">{x.name}</span>
+                <span className="block text-sm text-slate-600">{x.description}</span>
+              </td>
+              <td className="num px-1.5 py-2 text-right whitespace-nowrap">{x.trades.toLocaleString("ko-KR")}</td>
+              <td className={`num px-1.5 py-2 text-right whitespace-nowrap ${ready && x.avgNet !== null ? toneText(x.avgNet) : ""}`}>{pctText(x.avgNet)}</td>
+              <td className="num py-2 pl-1.5 text-right whitespace-nowrap">{tText(x.t)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="mt-2 text-sm text-slate-600">건당: 비용 뒤 평균 수익률. t값이 +2 이상이고 건당이 0보다 커야 우위로 봅니다. 여러 규칙을 함께 시험하므로 한두 개는 우연히 넘을 수 있습니다.</p>
+    </div>
+  );
+}
+
+function Row({ label, value, tone = "", muted = false }: { label: string; value: string; tone?: string; muted?: boolean }) {
+  return (
+    <div className="flex items-baseline justify-between gap-4 py-2">
+      <dt className={muted ? "text-sm text-slate-600" : "text-slate-700"}>{label}</dt>
+      <dd className={`num shrink-0 text-right ${muted ? "text-sm text-slate-600" : "font-semibold"} ${tone}`}>{value}</dd>
+    </div>
+  );
+}
