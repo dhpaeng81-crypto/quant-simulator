@@ -151,7 +151,7 @@ test("워크포워드: 미래 표본을 바꿔도 과거 예측은 그대로", (
     byStock.set(String(k), buildSamples(rows, macro).samples);
   }
   const a = walkForward(byStock, "close", "panel", 60);
-  const altered = new Map([...byStock].map(([c, s]) => [c, s.map((x, i) => (i === s.length - 1 ? { ...x, y: { close: 25, gap: 25 } } : x))]));
+  const altered = new Map([...byStock].map(([c, s]) => [c, s.map((x, i) => (i === s.length - 1 ? { ...x, y: { close: 25, gap: 25, intra: 25 } } : x))]));
   const b = walkForward(altered, "close", "panel", 60);
   const lastDate = a.at(-1)!.date;
   const before = (ps: typeof a) => ps.filter((p) => p.date < lastDate).map((p) => p.expected);

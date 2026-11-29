@@ -56,6 +56,12 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run lint
+      - name: 분봉 저장소 가져오기 (모델 성적표의 장중 규칙 시험용, 없으면 건너뜀)
+        run: |
+          if git ls-remote --exit-code --heads origin minute-data >/dev/null; then
+            git fetch --depth=1 origin minute-data
+            git worktree add --detach minute-store FETCH_HEAD
+          fi
       - name: 데이터 수집 (실패 비율이 30%를 넘으면 중단 → 이전 배포 유지)
         run: npm run collect
         env:

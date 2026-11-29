@@ -1,6 +1,6 @@
 // 원자료 → 학습 표본. 거래일 t의 입력에는 t 장이 열리기 '전에' 알 수 있는 값만 씁니다.
 
-import type { Bar, DailyRow, FeatureKey, Features, Target } from "./types";
+import type { Bar, DailyRow, EvalTarget, FeatureKey, Features } from "./types";
 
 export interface MacroSeries {
   nasdaq: Bar[];
@@ -19,7 +19,7 @@ export const MACRO_KEYS = ["nasdaq", "sox", "ewy", "vix", "us10y", "dxy", "fx", 
 export interface Sample {
   date: string;
   x: Features;
-  y: Record<Target, number | null>; // 그날 종가 수익률, 시가 갭 (%)
+  y: Record<EvalTarget, number | null>; // 그날 종가 수익률, 시가 갭, 장중(시가→종가) (%)
 }
 
 const VOLUME_WINDOW = 20;
@@ -188,7 +188,16 @@ export function buildSamples(rowsIn: DailyRow[], macro: MacroSeries, nowMs = Dat
     const close = pct(rows[i].close, prevClose);
     if (Math.abs(close) > MAX_DAILY_MOVE) continue;
     const gap = rows[i].open > 0 ? pct(rows[i].open, prevClose) : null;
-    samples.push({ date: rows[i].date, x: f.x, y: { close, gap: gap !== null && Math.abs(gap) <= MAX_DAILY_MOVE ? gap : null } });
+    const intra = rows[i].open > 0 ? pct(rows[i].close, rows[i].open) : null;
+    samples.push({
+      date: rows[i].date,
+      x: f.x,
+      y: {
+        close,
+        gap: gap !== null && Math.abs(gap) <= MAX_DAILY_MOVE ? gap : null,
+        intra: intra !== null && Math.abs(intra) <= MAX_DAILY_MOVE ? intra : null,
+      },
+    });
   }
   const nextDate = rows.length ? nextTradingDate(nowMs, rows[rows.length - 1].date) : "";
   const next = rows.length > 7 ? featuresAt(rows, rows.length, macro, "9999-12-31", nextDate, nowMs) : null;

@@ -31,6 +31,8 @@ export type Features = Record<FeatureKey, number>;
 /** 예측 대상: 종가→종가 수익률, 전일 종가→당일 시가(갭) */
 export const TARGETS = ["close", "gap"] as const;
 export type Target = (typeof TARGETS)[number];
+/** 평가용 대상: 위 둘 + 장중(당일 시가→종가). 장중은 모델 성적표의 실험 항목에만 씀 */
+export type EvalTarget = Target | "intra";
 
 /** 하루치 원자료 */
 export interface DailyRow {
@@ -247,6 +249,36 @@ export interface ModelVariantResult {
   vsDefault: Record<Target, { brierDiff: number; t: number } | null>;
 }
 
+/** 실험: 당일 시가 → 종가 상승 확률 (장 시작 전 모델, 사후 평가 뒤 절반). 화면의 종목 전망에는 쓰지 않음 */
+export interface IntradayExperiment {
+  metrics: Metrics | null;
+  cost: number; // 가정한 왕복 비용 %
+  allAvgNet: number; // 모든 종목을 시가에 사서 종가에 팔았을 때 건당 비용 뒤 평균 %
+  topK: { k: number; days: number; avgNet: number; t: number | null; vsAll: number; tVsAll: number | null; winDays: number };
+  share55: number; // 보정 확률이 55% 이상이었던 예측 비율 %
+}
+
+/** 분봉으로 시험한 장중 매매 규칙 하나 (비용 뒤) */
+export interface RuleResult {
+  id: string;
+  name: string;
+  description: string;
+  trades: number;
+  days: number; // 매매가 있었던 날 수
+  avgNet: number | null; // 건당 비용 뒤 평균 수익률 %
+  t: number | null; // 날짜 묶음 t값 (하루 평균 기준)
+  winRate: number | null; // 비용 뒤 이익 난 매매 비율 %
+}
+
+export interface IntradayRules {
+  days: number; // 시험에 쓴 거래일 수
+  needed: number; // 판단에 필요한 최소 거래일 수
+  firstDate: string | null;
+  lastDate: string | null;
+  cost: number;
+  rules: RuleResult[];
+}
+
 export interface EvaluationFile {
   generatedAt: string;
   testStart: string; // 보정 후 지표 구간
@@ -261,4 +293,7 @@ export interface EvaluationFile {
   evalStart: string;
   /** '오늘 예상 가격 범위'가 과거(평가 뒤 절반)에 실제로 얼마나 맞았는지 */
   rangeCheck: import("./range").RangeCheck | null;
+  /** 실험 항목 (없으면 이전 형식) */
+  intraday?: IntradayExperiment | null;
+  intradayRules?: IntradayRules | null;
 }
