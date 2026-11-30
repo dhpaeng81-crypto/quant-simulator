@@ -15,6 +15,7 @@ test("다음 자동 갱신 시각", () => {
 
 test("전망 시점 표시", () => {
   assert.equal(forecastTiming("2026-11-25T23:06:00Z", "2026-11-26"), "preopen"); // 11/26 08:06 KST
+  assert.equal(forecastTiming("2026-11-30T20:34:00Z", "2026-12-01"), "early"); // 12/1 05:34 KST: 아침 선물 미반영
   assert.equal(forecastTiming("2026-11-26T04:15:00Z", "2026-11-26"), "late"); // 13:15 KST
   assert.equal(forecastTiming("2026-11-26T09:00:00Z", "2026-11-27"), "previous"); // 전날 18:00
 });

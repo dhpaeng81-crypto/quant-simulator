@@ -3,17 +3,25 @@
 name: 데이터 갱신 및 배포
 
 on:
+  # 예약 실행은 몇 시간씩 늦거나 빠지는 일이 많아(12/1: 장전 예약 5개 모두 안 옴), 사슬이 끊겼을 때 다시 잇는 예비용.
+  # 실제 시각 맞추기는 아래 wait(대기) + relay(다음 대기 실행 걸기) 이어달리기가 맡음 (scripts/slot_wait.py)
   schedule:
-    # 장 마감 후 (종가·투자자별 매매 반영)
     - cron: "40 7 * * 1-5" # 평일 16:40 KST
-    # 장 시작 전 전망: GitHub 예약 실행은 몇 시간씩 늦는 일이 많아 저녁·새벽에 여러 번 걸어 두고,
-    # 먼저 시작된 실행이 GitHub 안에서 08:05 KST까지 기다렸다가 수집·배포 (scripts/preopen_wait.py)
     - cron: "20 11 * * 0-4" # 20:20 KST
     - cron: "20 14 * * 0-4" # 23:20 KST
     - cron: "20 17 * * 0-4" # 02:20 KST
     - cron: "20 20 * * 0-4" # 05:20 KST
     - cron: "20 22 * * 0-4" # 07:20 KST
   workflow_dispatch:
+    inputs:
+      chain:
+        description: "이어달리기 대기 실행 (직접 실행할 때는 끄고 실행 → 바로 수집·배포)"
+        type: boolean
+        default: false
+      not_before:
+        description: "이 시각(유닉스 초) 전에는 시작하지 않음 (수집 실패 뒤 재시도 간격)"
+        type: string
+        default: "0"
   push:
     branches: [main]
 
@@ -23,29 +31,55 @@ permissions:
   id-token: write
 
 jobs:
-  # 장 시작 전 예약 실행일 때만: 08:05 KST까지 대기 (너무 이르거나 이미 배포됐으면 건너뜀)
+  # 정해진 시각(평일 08:05, 16:40 KST)까지 대기. 수동 실행·push는 바로 진행
   wait:
-    if: github.event_name == 'schedule' && github.event.schedule != '40 7 * * 1-5'
     runs-on: ubuntu-latest
     timeout-minutes: 350
-    concurrency:
-      group: preopen
-      cancel-in-progress: false
     outputs:
       go: ${{ steps.wait.outputs.go }}
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: scripts/preopen_wait.py
+          sparse-checkout: scripts/slot_wait.py
           sparse-checkout-cone-mode: false
       - id: wait
-        run: python3 -I scripts/preopen_wait.py
+        run: python3 -I scripts/slot_wait.py
+        env:
+          MANUAL: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.chain) }}
+          NOT_BEFORE: ${{ inputs.not_before || '0' }}
+
+  # 다음 대기 실행 걸기 (배포가 끝난 뒤에: 배포 전에 걸면 다음 실행이 '아직 배포 안 됨'으로 보고 또 수집함)
+  # 더 새 실행이 진행 중이면 그쪽이 사슬을 이어 가므로 걸지 않음 (사슬이 여러 개로 늘지 않게)
+  relay:
+    needs: [wait, build, deploy]
+    if: ${{ !cancelled() && needs.wait.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BUILD: ${{ needs.build.result }}
+          DEPLOY: ${{ needs.deploy.result }}
+        run: |
+          newest=$(gh api "repos/$REPO/actions/workflows/update.yml/runs?per_page=30" --jq '[.workflow_runs[] | select(.status != "completed") | .id] | max // 0')
+          if [ "$newest" -gt "$GITHUB_RUN_ID" ]; then
+            echo "더 새 실행($newest)이 이어 감"
+            exit 0
+          fi
+          nb=0
+          if [ "$BUILD" = "failure" ] || [ "$DEPLOY" = "failure" ]; then nb=$(( $(date +%s) + 1800 )); fi  # 실패면 30분 뒤 재시도
+          gh api -X POST "repos/$REPO/actions/workflows/update.yml/dispatches" -f ref="$GITHUB_REF_NAME" -f "inputs[chain]=true" -f "inputs[not_before]=$nb"
+          echo "다음 대기 실행을 걸었음"
 
   build:
     needs: wait
-    # 장전 예약이 아니면(대기 작업 건너뜀) 바로, 장전 예약이면 대기 결과가 진행일 때만
-    if: ${{ !cancelled() && (needs.wait.result == 'skipped' || needs.wait.outputs.go == 'true') }}
+    if: ${{ needs.wait.outputs.go == 'true' }}
     runs-on: ubuntu-latest
+    concurrency:
+      group: build
+      cancel-in-progress: false
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -73,7 +107,6 @@ jobs:
 
   deploy:
     needs: build
-    # 앞의 wait 작업이 건너뛰어지면 GitHub는 뒤 작업도 기본으로 건너뜀 → 빌드 성공이면 배포하도록 명시
     if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     concurrency:
@@ -88,6 +121,8 @@ jobs:
 
   # 분봉 쌓기: 끝난 거래일의 1분 가격을 minute-data 브랜치에 저장 (사이트 배포와 별개)
   minute:
+    needs: wait
+    if: ${{ needs.wait.outputs.go == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

@@ -187,8 +187,8 @@ export default function App() {
               </span>
               {(() => {
                 const t = forecastTiming(index.generatedAt, index.targetDate);
-                const label = { preopen: "장 시작 전 전망", late: "장 시작 후 갱신", previous: "전날 기준 · 장전 선물 미반영" }[t];
-                const tone = { preopen: "bg-emerald-100 text-emerald-900", late: "bg-amber-100 text-amber-900", previous: "bg-slate-100 text-slate-700" }[t];
+                const label = { preopen: "장 시작 전 전망", early: "새벽 갱신 · 아침 선물 미반영", late: "장 시작 후 갱신", previous: "전날 기준 · 장전 선물 미반영" }[t];
+                const tone = { preopen: "bg-emerald-100 text-emerald-900", early: "bg-slate-100 text-slate-700", late: "bg-amber-100 text-amber-900", previous: "bg-slate-100 text-slate-700" }[t];
                 return <span className={`rounded px-1.5 py-0.5 text-xs font-medium ${tone}`}>{label}</span>;
               })()}
             </p>

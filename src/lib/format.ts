@@ -55,10 +55,11 @@ export function nextUpdateLabel(now = new Date()): string {
   return "";
 }
 
-/** 전망이 장 시작 전에 만들어졌는지 (한국 시각) */
-export function forecastTiming(generatedAt: string, targetDate: string | undefined): "preopen" | "late" | "previous" {
+/** 전망이 언제 만들어졌는지 (한국 시각). 08시 전 새벽 실행은 장 시작 직전 선물(06→08시)이 다 반영되지 않음 */
+export function forecastTiming(generatedAt: string, targetDate: string | undefined): "preopen" | "early" | "late" | "previous" {
   const k = new Date(new Date(generatedAt).getTime() + 9 * 3600_000);
   const day = k.toISOString().slice(0, 10);
   if (!targetDate || day < targetDate) return "previous";
-  return k.getUTCHours() < 9 ? "preopen" : "late";
+  const h = k.getUTCHours();
+  return h < 8 ? "early" : h < 9 ? "preopen" : "late";
 }
