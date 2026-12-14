@@ -338,6 +338,8 @@ function RulesCard({ r }: { r: IntradayRules | null }) {
   }
   const ready = r.days >= r.needed;
   const pct = Math.min(100, (r.days / r.needed) * 100);
+  const general = r.rules.filter((x) => !x.from);
+  const registered = r.rules.filter((x) => x.from);
   return (
     <div className="mt-5 border-t border-slate-100 pt-5">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -365,7 +367,7 @@ function RulesCard({ r }: { r: IntradayRules | null }) {
           </tr>
         </thead>
         <tbody>
-          {r.rules.map((x) => (
+          {general.map((x) => (
             <tr key={x.id} className="border-b border-slate-100 align-top last:border-0">
               <td className="py-2 pr-2">
                 <span className="font-semibold text-slate-800">{x.name}</span>
@@ -379,6 +381,7 @@ function RulesCard({ r }: { r: IntradayRules | null }) {
         </tbody>
       </table>
       <p className="mt-2 text-sm text-slate-600">건당: 비용 뒤 평균 수익률. t값이 +2 이상이고 건당이 0보다 커야 우위로 봅니다. 여러 규칙을 함께 시험하므로 한두 개는 우연히 넘을 수 있습니다.</p>
+      {registered.length > 0 && <Registered rules={registered} needed={r.needed} />}
     </div>
   );
 }
@@ -388,6 +391,49 @@ function Row({ label, value, tone = "", muted = false }: { label: string; value:
     <div className="flex items-baseline justify-between gap-4 py-2">
       <dt className={muted ? "text-sm text-slate-600" : "text-slate-700"}>{label}</dt>
       <dd className={`num shrink-0 text-right ${muted ? "text-sm text-slate-600" : "font-semibold"} ${tone}`}>{value}</dd>
+    </div>
+  );
+}
+
+/** 사전 등록 규칙: 조건을 미리 고정하고 등록 이후 새 데이터로만 평가 */
+function Registered({ rules, needed }: { rules: IntradayRules["rules"]; needed: number }) {
+  const days = rules[0].evalDays ?? 0;
+  const ready = days >= needed;
+  return (
+    <div className="mt-5 rounded-xl border border-slate-200 p-4">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <h5 className="text-[15px] font-semibold">사전 등록 규칙</h5>
+        <span className={`rounded px-2 py-0.5 text-sm font-semibold ${ready ? "bg-slate-900 text-white" : "bg-slate-200 text-slate-800"}`}>
+          {ready ? "판단 가능" : "데이터 쌓는 중"}
+        </span>
+      </div>
+      <p className="mt-1 text-sm text-slate-600">
+        처음 시험에서 눈에 띈 규칙을 조건을 고정해 {rules[0].from ? shortDate(rules[0].from) : ""}부터 새로 쌓이는 날로만 다시 평가합니다. 결과를 보고 조건을 바꾸지 않습니다.
+      </p>
+      <div className="mt-3 h-2.5 rounded-full bg-slate-100" role="progressbar" aria-valuemin={0} aria-valuemax={needed} aria-valuenow={days} aria-label="등록 이후 쌓인 거래일">
+        <div className="h-full rounded-full bg-slate-800" style={{ width: `${Math.min(100, (days / needed) * 100)}%` }} />
+      </div>
+      <p className="num mt-1 text-sm text-slate-600">
+        등록 이후 {days} / {needed}거래일
+      </p>
+      <ul className="mt-3 divide-y divide-slate-100">
+        {rules.map((x) => (
+          <li key={x.id} className="py-2">
+            <div className="flex items-baseline justify-between gap-3">
+              <span className="font-semibold text-slate-800">{x.name}</span>
+              <span className={`num shrink-0 font-semibold ${ready && x.avgNet !== null ? toneText(x.avgNet) : "text-slate-600"}`}>
+                {x.trades ? pctText(x.avgNet) : "매매 없음"}
+              </span>
+            </div>
+            <p className="text-sm text-slate-600">{x.description}</p>
+            {x.trades > 0 && (
+              <p className="num text-sm text-slate-600">
+                매매 {x.trades.toLocaleString("ko-KR")}건 · t {tText(x.t)} · 이익 난 매매 {x.winRate}%
+              </p>
+            )}
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
