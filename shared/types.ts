@@ -268,6 +268,9 @@ export interface RuleResult {
   avgNet: number | null; // 건당 비용 뒤 평균 수익률 %
   t: number | null; // 날짜 묶음 t값 (하루 평균 기준)
   winRate: number | null; // 비용 뒤 이익 난 매매 비율 %
+  /** 사전 등록 규칙: 이 날짜(포함) 이후 데이터로만 평가. 없으면 일반 규칙 */
+  from?: string | null;
+  evalDays?: number; // 평가에 쓴 거래일 수 (사전 등록 규칙은 등록 이후만)
 }
 
 export interface IntradayRules {

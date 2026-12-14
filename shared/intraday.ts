@@ -8,6 +8,8 @@ import type { Calibration, IntradayExperiment, IntradayRules, Metrics, RuleResul
 
 /** 가정한 왕복 비용 (%): 증권거래세 약 0.20% + 수수료 왕복 약 0.03%. 시가 체결 미끄러짐은 제외 */
 export const ROUND_TRIP_COST = 0.23;
+/** 사전 등록 규칙의 평가 시작일 */
+export const PREREG_FROM = "2026-12-15";
 /** 장중 규칙을 판단하기 위한 최소 거래일 수 (약 2개월) */
 export const RULE_DAYS_NEEDED = 40;
 
@@ -72,7 +74,7 @@ const priceAt = (bars: MinuteBar[], hhmm: number) => {
   return v;
 };
 
-export const RULES: Array<{ id: string; name: string; description: string; trade: (d: DayPath) => Trade }> = [
+export const RULES: Array<{ id: string; name: string; description: string; from?: string; trade: (d: DayPath) => Trade }> = [
   {
     id: "openClose",
     name: "시가 매수 → 종가 매도",
@@ -133,6 +135,27 @@ export const RULES: Array<{ id: string; name: string; description: string; trade
       return { entry: d.open, exit: d.close };
     },
   },
+  // ── 사전 등록 규칙 (2026-12-14 고정) ──
+  // 처음 19거래일에서 '갭 하락 되돌림'만 t ≈ 2가 나왔지만, 규칙 7개를 함께 본 결과라 우연일 수 있음.
+  // 조건을 지금 고정하고 등록 이후 새로 쌓이는 날로만 평가한다. 이후 결과를 보고 조건을 바꾸지 않는다.
+  {
+    id: "gapDownReg",
+    name: "갭 하락 되돌림 (사전 등록)",
+    description: "전일 종가 대비 −3%~−1%로 시작하면 시가 매수 → 종가 매도. 12/15 이후 데이터로만 평가",
+    from: PREREG_FROM,
+    trade: (d) => (d.open < d.prevClose * 0.99 && d.open >= d.prevClose * 0.97 ? { entry: d.open, exit: d.close } : null),
+  },
+  {
+    id: "gapDownReg904",
+    name: "갭 하락 되돌림 (사전 등록, 09:04 진입)",
+    description: "위와 같되 시가 대신 09:04 가격에 매수 (시가 체결을 못 했을 때의 현실 점검)",
+    from: PREREG_FROM,
+    trade: (d) => {
+      if (!(d.open < d.prevClose * 0.99 && d.open >= d.prevClose * 0.97)) return null;
+      const p = priceAt(d.bars, 904);
+      return p ? { entry: p, exit: d.close } : null;
+    },
+  },
 ];
 
 /** 규칙별 비용 뒤 성적 */
@@ -143,6 +166,7 @@ export function evaluateRules(days: DayPath[], cost = ROUND_TRIP_COST): Intraday
     let wins = 0;
     let n = 0;
     for (const d of days) {
+      if (rule.from && d.date < rule.from) continue;
       const t = rule.trade(d);
       if (!t || !(t.entry > 0)) continue;
       const r = (t.exit / t.entry - 1) * 100 - cost;
@@ -161,6 +185,8 @@ export function evaluateRules(days: DayPath[], cost = ROUND_TRIP_COST): Intraday
       avgNet: n ? r3(mean(all)) : null,
       t: tStat(daily),
       winRate: n ? r2((wins / n) * 100) : null,
+      from: rule.from ?? null,
+      evalDays: rule.from ? dates.filter((x) => x >= rule.from!).length : dates.length,
     };
   });
   return { days: dates.length, needed: RULE_DAYS_NEEDED, firstDate: dates[0] ?? null, lastDate: dates.at(-1) ?? null, cost, rules };

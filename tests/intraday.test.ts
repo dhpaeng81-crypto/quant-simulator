@@ -38,3 +38,13 @@ test("비용을 빼고 날짜별로 집계", () => {
   assert.equal(oc.avgNet, -0.23);
   assert.equal(oc.winRate, 0);
 });
+
+test("사전 등록 규칙: 등록일 이전 날과 −3%보다 큰 갭은 제외", () => {
+  const down = (date: string, prevClose: number) => day(date, prevClose, (m) => 100 + m / 390);
+  const r = evaluateRules([down("2026-12-14", 102), down("2026-12-15", 102), down("2026-12-16", 104), down("2026-12-17", 100.5)]);
+  const reg = r.rules.find((x) => x.id === "gapDownReg")!;
+  assert.equal(reg.from, "2026-12-15");
+  assert.equal(reg.evalDays, 3); // 12/15~12/17
+  assert.equal(reg.trades, 1); // 12/15만 (12/16은 −3.8%, 12/17은 −0.5%)
+  assert.equal(r.rules.find((x) => x.id === "gapDown")!.trades, 3); // 일반 규칙은 등록일과 무관
+});
