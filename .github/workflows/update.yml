@@ -125,6 +125,11 @@ jobs:
     if: ${{ needs.wait.outputs.go == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # 08:05에 대기 실행 여러 개가 함께 깨어나면 같은 날을 동시에 저장하다 늦은 쪽 push가 거절됨 → 한 번에 하나씩
+    # (뒤 실행은 앞 실행이 저장한 브랜치를 받아 '새로 저장할 날 없음'으로 끝남)
+    concurrency:
+      group: minute-data
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:
@@ -154,5 +159,11 @@ jobs:
             echo "새로 저장할 날 없음"
           else
             git commit -m "분봉 저장 $(date -u +%F)"
-            git push origin minute-data
+            if ! git push origin minute-data; then
+              # 그사이 수동 실행 등이 먼저 저장했으면, 이번에 새로 만든 날 파일이 원격에 다 있는지 보고 성공 처리
+              git fetch --depth=1 origin minute-data
+              missing=$(git diff --name-only --diff-filter=A HEAD~1 HEAD -- minute | while read f; do git cat-file -e "FETCH_HEAD:$f" 2>/dev/null || echo "$f"; done)
+              if [ -n "$missing" ]; then echo "원격에 없는 날: $missing"; exit 1; fi
+              echo "다른 실행이 같은 날을 이미 저장함"
+            fi
           fi
